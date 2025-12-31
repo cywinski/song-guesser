@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SongGuesser - Game</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #121212;
+            color: #fff;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 30px;
+        }
+        h1 {
+            color: #1db954;
+        }
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            transition: transform 0.1s;
+        }
+        .btn:hover {
+            transform: scale(1.02);
+        }
+        .btn-primary {
+            background: #1db954;
+            color: #000;
+        }
+        .btn-secondary {
+            background: #282828;
+            color: #fff;
+        }
+        .btn-danger {
+            background: #e74c3c;
+            color: #fff;
+        }
+        .btn-large {
+            padding: 15px 30px;
+            font-size: 18px;
+        }
+        .controls {
+            background: #282828;
+            padding: 20px;
+            border-radius: 8px;
+            margin-bottom: 30px;
+        }
+        .control-row {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+        .players-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+        .player-card {
+            background: #282828;
+            padding: 20px;
+            border-radius: 8px;
+            text-align: center;
+        }
+        .player-name {
+            font-size: 18px;
+            margin-bottom: 10px;
+        }
+        .player-score {
+            font-size: 48px;
+            font-weight: bold;
+            color: #1db954;
+            margin-bottom: 15px;
+        }
+        .score-buttons {
+            display: flex;
+            justify-content: center;
+            gap: 10px;
+        }
+        .score-btn {
+            width: 50px;
+            height: 50px;
+            border: none;
+            border-radius: 50%;
+            font-size: 24px;
+            cursor: pointer;
+            transition: transform 0.1s;
+        }
+        .score-btn:hover {
+            transform: scale(1.1);
+        }
+        .score-btn.plus {
+            background: #1db954;
+            color: #000;
+        }
+        .score-btn.minus {
+            background: #b3b3b3;
+            color: #121212;
+        }
+        .song-reveal {
+            background: #282828;
+            padding: 30px;
+            border-radius: 8px;
+            text-align: center;
+        }
+        .song-info {
+            margin-top: 20px;
+        }
+        .song-title {
+            font-size: 28px;
+            font-weight: bold;
+            color: #1db954;
+        }
+        .song-artist {
+            font-size: 20px;
+            color: #b3b3b3;
+            margin-top: 5px;
+        }
+        .hidden {
+            display: none;
+        }
+        #status {
+            color: #b3b3b3;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>SongGuesser</h1>
+        <a href="/reset" class="btn btn-secondary">New Game</a>
+    </div>
+
+    <div class="controls">
+        <div class="control-row">
+            <button id="loadPlaylistBtn" class="btn btn-primary" onclick="loadPlaylist()">Load Playlist</button>
+            <button id="playRandomBtn" class="btn btn-primary btn-large hidden" onclick="playRandomSong()">Next Song</button>
+            <button id="playMoreBtn" class="btn btn-secondary hidden" onclick="playMore()">+{{ play_duration }}s</button>
+            <button id="stopBtn" class="btn btn-secondary hidden" onclick="stopPlayback()">Stop</button>
+            <button id="revealBtn" class="btn btn-danger hidden" onclick="revealSong()">Reveal Song</button>
+        </div>
+        <div id="status"></div>
+    </div>
+
+    <div class="players-grid">
+        {% for player, score in players.items() %}
+        <div class="player-card">
+            <div class="player-name">{{ player }}</div>
+            <div class="player-score" id="score-{{ loop.index }}">{{ score }}</div>
+            <div class="score-buttons">
+                <button class="score-btn minus" onclick="updateScore('{{ player }}', -1, {{ loop.index }})">−</button>
+                <button class="score-btn plus" onclick="updateScore('{{ player }}', 1, {{ loop.index }})">+</button>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div class="song-reveal">
+        <h2>Current Song</h2>
+        <div id="songInfo" class="song-info">
+            {% if song_revealed and current_song %}
+            <div class="song-title">{{ current_song.name }}</div>
+            <div class="song-artist">{{ current_song.artist }}</div>
+            {% else %}
+            <div style="color: #b3b3b3;">Play a song and reveal when ready</div>
+            {% endif %}
+        </div>
+    </div>
+
+    <script src="https://sdk.scdn.co/spotify-player.js"></script>
+    <script>
+        let player;
+        let deviceId;
+        let tracks = [];
+        let playedUris = new Set();
+        let currentTrack = null;
+        let currentPositionMs = 0;
+        let stopTimer = null;
+        const accessToken = '{{ access_token }}';
+        const playDuration = {{ play_duration }};
+        const randomStart = {{ 'true' if random_start else 'false' }};
+
+        window.onSpotifyWebPlaybackSDKReady = () => {
+            player = new Spotify.Player({
+                name: 'SongGuesser',
+                getOAuthToken: cb => { cb(accessToken); },
+                volume: 0.5
+            });
+
+            player.addListener('ready', ({ device_id }) => {
+                deviceId = device_id;
+                document.getElementById('status').textContent = 'Player ready';
+            });
+
+            player.addListener('not_ready', ({ device_id }) => {
+                document.getElementById('status').textContent = 'Device offline';
+            });
+
+            player.addListener('initialization_error', ({ message }) => {
+                document.getElementById('status').textContent = 'Error: ' + message;
+            });
+
+            player.addListener('authentication_error', ({ message }) => {
+                document.getElementById('status').textContent = 'Auth error: ' + message;
+            });
+
+            player.connect();
+        };
+
+        async function loadPlaylist() {
+            document.getElementById('status').textContent = 'Loading playlist...';
+            try {
+                const response = await fetch('/get_playlist_tracks');
+                const data = await response.json();
+                if (data.error) {
+                    document.getElementById('status').textContent = 'Error: ' + data.error;
+                    return;
+                }
+                tracks = data.tracks;
+                document.getElementById('status').textContent = `Loaded ${tracks.length} tracks`;
+                document.getElementById('playRandomBtn').classList.remove('hidden');
+            } catch (e) {
+                document.getElementById('status').textContent = 'Failed to load playlist';
+            }
+        }
+
+        async function playRandomSong() {
+            if (!tracks.length || !deviceId) {
+                document.getElementById('status').textContent = 'No tracks loaded or player not ready';
+                return;
+            }
+
+            // Filter out already played songs
+            const unplayedTracks = tracks.filter(t => !playedUris.has(t.uri));
+            if (!unplayedTracks.length) {
+                document.getElementById('status').textContent = 'All songs have been played!';
+                return;
+            }
+
+            // Clear any existing timer
+            if (stopTimer) {
+                clearTimeout(stopTimer);
+                stopTimer = null;
+            }
+
+            const randomIndex = Math.floor(Math.random() * unplayedTracks.length);
+            currentTrack = unplayedTracks[randomIndex];
+            playedUris.add(currentTrack.uri);
+
+            // Calculate start position
+            currentPositionMs = 0;
+            if (randomStart && currentTrack.duration_ms) {
+                // Leave at least playDuration seconds at the end
+                const maxStart = Math.max(0, currentTrack.duration_ms - (playDuration * 1000) - 5000);
+                if (maxStart > 0) {
+                    currentPositionMs = Math.floor(Math.random() * maxStart);
+                }
+            }
+
+            try {
+                await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${deviceId}`, {
+                    method: 'PUT',
+                    body: JSON.stringify({
+                        uris: [currentTrack.uri],
+                        position_ms: currentPositionMs
+                    }),
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${accessToken}`
+                    }
+                });
+
+                await fetch('/set_current_song', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        name: currentTrack.name,
+                        artist: currentTrack.artist
+                    }),
+                    headers: { 'Content-Type': 'application/json' }
+                });
+
+                const remaining = tracks.length - playedUris.size;
+                document.getElementById('status').textContent = `Playing for ${playDuration}s... (${remaining} songs left)`;
+                document.getElementById('stopBtn').classList.remove('hidden');
+                document.getElementById('revealBtn').classList.remove('hidden');
+                document.getElementById('playMoreBtn').classList.remove('hidden');
+                document.getElementById('songInfo').innerHTML = '<div style="color: #b3b3b3;">Song playing... Reveal when ready!</div>';
+
+                // Auto-stop after duration
+                stopTimer = setTimeout(async () => {
+                    currentPositionMs += playDuration * 1000;
+                    await player.pause();
+                    document.getElementById('status').textContent = 'Stopped (time up)';
+                }, playDuration * 1000);
+            } catch (e) {
+                document.getElementById('status').textContent = 'Failed to play song';
+            }
+        }
+
+        async function stopPlayback() {
+            if (stopTimer) {
+                clearTimeout(stopTimer);
+                stopTimer = null;
+            }
+            try {
+                await player.pause();
+                document.getElementById('status').textContent = 'Stopped';
+            } catch (e) {
+                document.getElementById('status').textContent = 'Failed to stop';
+            }
+        }
+
+        async function playMore() {
+            if (!currentTrack || !deviceId) {
+                document.getElementById('status').textContent = 'No song to continue';
+                return;
+            }
+
+            // Clear any existing timer
+            if (stopTimer) {
+                clearTimeout(stopTimer);
+                stopTimer = null;
+            }
+
+            try {
+                await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${deviceId}`, {
+                    method: 'PUT',
+                    body: JSON.stringify({
+                        uris: [currentTrack.uri],
+                        position_ms: currentPositionMs
+                    }),
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${accessToken}`
+                    }
+                });
+
+                const remaining = tracks.length - playedUris.size;
+                document.getElementById('status').textContent = `Playing for ${playDuration}s more... (${remaining} songs left)`;
+
+                // Auto-stop after duration
+                stopTimer = setTimeout(async () => {
+                    currentPositionMs += playDuration * 1000;
+                    await player.pause();
+                    document.getElementById('status').textContent = 'Stopped (time up)';
+                }, playDuration * 1000);
+            } catch (e) {
+                document.getElementById('status').textContent = 'Failed to play more';
+            }
+        }
+
+        async function revealSong() {
+            try {
+                const response = await fetch('/reveal_song', { method: 'POST' });
+                const data = await response.json();
+                if (data.song) {
+                    document.getElementById('songInfo').innerHTML = `
+                        <div class="song-title">${data.song.name}</div>
+                        <div class="song-artist">${data.song.artist}</div>
+                    `;
+                }
+            } catch (e) {
+                document.getElementById('status').textContent = 'Failed to reveal song';
+            }
+        }
+
+        async function updateScore(player, change, index) {
+            try {
+                const response = await fetch('/update_score', {
+                    method: 'POST',
+                    body: JSON.stringify({ player, change }),
+                    headers: { 'Content-Type': 'application/json' }
+                });
+                const data = await response.json();
+                document.getElementById(`score-${index}`).textContent = data.players[player];
+            } catch (e) {
+                console.error('Failed to update score');
+            }
+        }
+    </script>
+</body>
+</html>
